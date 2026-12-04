@@ -41,7 +41,7 @@ jobs:
           print('Formato: APFS, imagen UDRW sin compresion')
           print('RAM: 7 GiB; archivo por corrida: 14 GiB; relacion: 2.0')
           PY
-          hdiutil create -sectors 78125000 -fs APFS -volname PruebaDisco40GB -format UDRW "$RUNNER_TEMP/prueba40.dmg" 2>&1 | tee evidencias/creacion-volumen.txt
+          hdiutil create -sectors 78125000 -fs APFS -volname PruebaDisco40GB "$RUNNER_TEMP/prueba40.dmg" 2>&1 | tee evidencias/creacion-volumen.txt
           hdiutil attach "$RUNNER_TEMP/prueba40.dmg" -mountpoint /Volumes/PruebaDisco40GB -nobrowse 2>&1 | tee evidencias/montaje.txt
           diskutil info -plist /Volumes/PruebaDisco40GB > evidencias/volumen.plist
           diskutil info /Volumes/PruebaDisco40GB | tee evidencias/volumen.txt
