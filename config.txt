@@ -1,0 +1,4 @@
+# Tamaño del archivo de prueba en GB
+# Debe ser mayor que la RAM de la máquina (lo ideal es el doble)
+# Ejemplos: 3 GB de RAM -> 6 | 4 GB de RAM -> 8 | 8 GB de RAM -> 16
+tamano_gb=6
