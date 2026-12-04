@@ -1,0 +1,73 @@
+name: Prueba macOS
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Datos de la maquina
+        run: |
+          set -euo pipefail
+          {
+            sw_vers
+            uname -m
+            sysctl -n machdep.cpu.brand_string
+            sysctl hw.memsize hw.ncpu
+            df -h .
+            clang --version
+            echo "Commit: $GITHUB_SHA"
+            echo "Runner: $RUNNER_OS / $RUNNER_ARCH"
+          } 2>&1 | tee datos-maquina.txt
+      - name: Seleccionar tamano mayor que la RAM
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' | tee configuracion-ejecucion.txt
+          import math, os, subprocess
+          gib = 1024 ** 3
+          ram = int(subprocess.check_output(['sysctl', '-n', 'hw.memsize']))
+          disk = os.statvfs('.')
+          total = disk.f_blocks * disk.f_frsize
+          used = total - disk.f_bfree * disk.f_frsize
+          free = disk.f_bavail * disk.f_frsize
+          margin = gib
+          capacity = min(free - margin, 0.85 * total - used - margin)
+          preferred = math.ceil(2 * ram / gib)
+          minimum = math.floor(ram / gib) + 1
+          size = preferred if preferred * gib <= capacity else minimum
+          print(f'RAM: {ram / gib:.2f} GiB')
+          print(f'Tamano elegido: {size} GiB; ideal: {preferred} GiB')
+          print('Se pasa el tamano como argumento; config.txt se conserva original.')
+          if size * gib > capacity:
+              raise SystemExit('No hay espacio para superar la RAM y dejar 15% libre.')
+          with open(os.environ['GITHUB_ENV'], 'a') as env:
+              env.write(f'TAMANO_GB={size}\n')
+          PY
+      - name: Compilar sin optimizacion
+        run: |
+          set -euo pipefail
+          clang -O0 -Wall prueba_disco.c -o prueba_disco 2>&1 | tee compilacion.txt
+      - name: Ejecutar prueba de disco
+        run: |
+          set -euo pipefail
+          ./prueba_disco "$TAMANO_GB" 2>&1 | tee resultados.txt
+          test -s resultados.csv
+      - name: Guardar resultados y datos de la maquina
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: resultados-macos
+          retention-days: 30
+          path: |
+            resultados.csv
+            resultados.txt
+            datos-maquina.txt
+            configuracion-ejecucion.txt
+            compilacion.txt
+            config.txt
