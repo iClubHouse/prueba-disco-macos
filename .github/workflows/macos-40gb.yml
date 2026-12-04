@@ -1,0 +1,98 @@
+name: Prueba macOS - disco 40 GB
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  macos40:
+    name: Corrida ${{ matrix.corrida }} - 40 GB
+    runs-on: macos-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        corrida: [1, 2, 3]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Preparar y medir disco virtual de 40 GB
+        run: |
+          set -euo pipefail
+          mkdir -p evidencias
+          {
+            sw_vers
+            uname -m
+            sysctl hw.memsize hw.ncpu
+            sysctl -n machdep.cpu.brand_string
+            clang --version
+            echo "Commit: $GITHUB_SHA"
+            echo "Corrida: ${{ matrix.corrida }}"
+            df -h .
+          } 2>&1 | tee evidencias/maquina.txt
+          python3 - <<'PY' | tee evidencias/parametros.txt
+          import os, subprocess
+          ram = int(subprocess.check_output(['sysctl', '-n', 'hw.memsize']))
+          assert ram == 7 * 1024**3, 'La RAM cambio: no se mezclan condiciones distintas.'
+          disk = os.statvfs('.')
+          assert disk.f_bavail * disk.f_frsize > 45_000_000_000, 'Espacio insuficiente en el host.'
+          print('Disco virtual nominal: 40000000000 bytes = 40 GB decimales')
+          print('Formato: APFS, imagen UDRW sin compresion')
+          print('RAM: 7 GiB; archivo por corrida: 14 GiB; relacion: 2.0')
+          PY
+          hdiutil create -sectors 78125000 -fs APFS -volname PruebaDisco40GB -format UDRW "$RUNNER_TEMP/prueba40.dmg" 2>&1 | tee evidencias/creacion-volumen.txt
+          hdiutil attach "$RUNNER_TEMP/prueba40.dmg" -mountpoint /Volumes/PruebaDisco40GB -nobrowse 2>&1 | tee evidencias/montaje.txt
+          diskutil info -plist /Volumes/PruebaDisco40GB > evidencias/volumen.plist
+          diskutil info /Volumes/PruebaDisco40GB | tee evidencias/volumen.txt
+          python3 - <<'PY' | tee evidencias/capacidad.txt
+          import json, os
+          d = os.statvfs('/Volumes/PruebaDisco40GB')
+          total = d.f_blocks * d.f_frsize
+          free = d.f_bavail * d.f_frsize
+          used = total - d.f_bfree * d.f_frsize
+          test = 14 * 1024**3
+          assert 38_000_000_000 < total <= 40_000_000_000
+          assert free > test and (used + test) / total <= 0.85
+          print(json.dumps(dict(disco_nominal_bytes=40_000_000_000, volumen_bytes=total, volumen_GB=total/1e9, volumen_GiB=total/1024**3, libre_bytes=free, uso_previsto_porcentaje=100*(used+test)/total), indent=2))
+          PY
+      - name: Compilar codigo original sin optimizacion
+        run: |
+          set -euo pipefail
+          clang -O0 -Wall prueba_disco.c -o /Volumes/PruebaDisco40GB/prueba_disco 2>&1 | tee evidencias/compilacion.txt
+          cp config.txt evidencias/config-original.txt
+          shasum -a 256 prueba_disco.c > evidencias/codigo-sha256.txt
+      - name: Ejecutar corrida con archivo de 14 GiB
+        run: |
+          set -euo pipefail
+          DESTINO="$GITHUB_WORKSPACE/evidencias"
+          cd /Volumes/PruebaDisco40GB
+          df -h . | tee "$DESTINO/disco-antes.txt"
+          ./prueba_disco 14 2>&1 | tee "$DESTINO/resultados.txt"
+          cp resultados.csv "$DESTINO/resultados.csv"
+          test ! -e archivo_prueba.bin
+          if grep -Ei 'ERROR|No se pudo' "$DESTINO/resultados.txt"; then exit 1; fi
+          df -h . | tee "$DESTINO/disco-despues.txt"
+          python3 - <<'PY'
+          import csv
+          with open('resultados.csv') as f:
+              rows = list(csv.DictReader(f))
+          assert len(rows) == 1
+          r = rows[0]
+          assert float(r['archivo_gb']) == 14 and float(r['ram_gb']) == 7
+          for key in ['crear_s', 'secuencial_s', 'aleatoria_s', 'crear_mbs', 'secuencial_mbs', 'aleatoria_mbs']:
+              assert float(r[key]) > 0
+          PY
+      - name: Desmontar volumen
+        if: always()
+        run: |
+          if mount | grep -q 'on /Volumes/PruebaDisco40GB '; then
+            hdiutil detach /Volumes/PruebaDisco40GB
+          fi
+      - name: Conservar resultados de esta corrida
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-40GB-corrida-${{ matrix.corrida }}
+          retention-days: 30
+          path: evidencias/
